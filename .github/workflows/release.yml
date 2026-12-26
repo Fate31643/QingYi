@@ -1,0 +1,231 @@
+name: Release (build + GitHub attestation)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Check VERSION and tag consistency
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Get-Content -Raw VERSION).Trim()
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $ver" }
+          if ($env:GITHUB_REF.StartsWith("refs/tags/")) {
+            if ($env:GITHUB_REF_NAME -ne "v$ver") {
+              throw "Tag $($env:GITHUB_REF_NAME) does not match VERSION file (expected v$ver). Update VERSION first."
+            }
+          }
+          "QY_VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SETUP_NAME=QingYi_Setup_v$ver.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Version = $ver, Setup = QingYi_Setup_v$ver.exe"
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw "pip install requirements failed" }
+
+      - name: Fetch offline OCR components
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/fetch_ocr.py
+          if ($LASTEXITCODE -ne 0) { throw "fetch_ocr failed" }
+
+      - name: Install Inno Setup 6.7.3 and Chinese language pack
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          $innoDir = Join-Path $env:RUNNER_TEMP "InnoSetup"
+          $setupExe = Join-Path $env:RUNNER_TEMP "innosetup-6.7.3.exe"
+          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe" -OutFile $setupExe
+          $argsList = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "/DIR=$innoDir")
+          $p = Start-Process -FilePath $setupExe -ArgumentList $argsList -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed with exit code $($p.ExitCode)" }
+          $langDir = Join-Path $innoDir "Languages"
+          New-Item -ItemType Directory -Force -Path $langDir | Out-Null
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl" -OutFile (Join-Path $langDir "ChineseSimplified.isl")
+          $iscc = Join-Path $innoDir "ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          if (-not (Test-Path (Join-Path $langDir "ChineseSimplified.isl"))) { throw "ChineseSimplified.isl missing" }
+          "INNO_ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "ISCC = $iscc"
+
+      - name: Build installer (PyInstaller onedir + Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python installer/build_installer.py --iscc "$env:INNO_ISCC"
+          if ($LASTEXITCODE -ne 0) { throw "build_installer.py failed with exit code $LASTEXITCODE" }
+
+      - name: Smoke-check installer and write SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Join-Path "release" $env:SETUP_NAME
+          if (-not (Test-Path $setup)) { throw "Installer missing: $setup" }
+          $size = (Get-Item $setup).Length
+          if ($size -lt 20MB) { throw "Installer unexpectedly small: $size bytes" }
+
+          $mainExe = "dist_installer/QingYi/QingYi.exe"
+          $fv = (Get-Item $mainExe).VersionInfo.FileVersion
+          Write-Host "Built QingYi.exe FileVersion = $fv"
+          if (-not $fv.StartsWith("$($env:QY_VER).")) { throw "Main exe FileVersion $fv does not match VERSION $env:QY_VER" }
+
+          $lic = "dist_installer/QingYi/_internal/licenses/THIRD_PARTY_LICENSES.txt"
+          if (-not (Test-Path $lic)) { throw "Bundled THIRD_PARTY_LICENSES.txt missing" }
+          $srcHash = (Get-FileHash "licenses/THIRD_PARTY_LICENSES.txt" -Algorithm SHA256).Hash
+          $dstHash = (Get-FileHash $lic -Algorithm SHA256).Hash
+          if ($srcHash -ne $dstHash) { throw "Bundled license text differs from repo" }
+
+          $h = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$h *$($env:SETUP_NAME)" | Out-File -FilePath "release/SHA256SUMS.txt" -Encoding ascii
+          Write-Host "Installer size = $size bytes, SHA-256 = $h"
+
+      - name: Generate GitHub artifact attestation
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/${{ env.SETUP_NAME }}
+          push-to-registry: false
+
+      - name: Copy attestation bundle and verify with gh
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEST_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repo = $env:GITHUB_REPOSITORY
+          $wf = "$repo/.github/workflows/release.yml"
+          $setup = Join-Path "release" $env:SETUP_NAME
+          $bundleDest = "$setup.sigstore.json"
+          Copy-Item -LiteralPath $env:ATTEST_BUNDLE -Destination $bundleDest -Force
+
+          gh attestation verify $setup --repo $repo --bundle $bundleDest --signer-workflow $wf --deny-self-hosted-runners
+          if ($LASTEXITCODE -ne 0) { throw "gh attestation verify (offline bundle) failed" }
+
+          gh attestation verify $setup --repo $repo --signer-workflow $wf --deny-self-hosted-runners
+          if ($LASTEXITCODE -ne 0) { throw "gh attestation verify (online API) failed" }
+
+      - name: Upload build artifact to workflow run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: QingYi-v${{ env.QY_VER }}-run${{ github.run_id }}
+          path: |
+            release/${{ env.SETUP_NAME }}
+            release/SHA256SUMS.txt
+            release/${{ env.SETUP_NAME }}.sigstore.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with attested installer
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $setup = Join-Path "release" $env:SETUP_NAME
+          $sums = "release/SHA256SUMS.txt"
+          $bundle = "$setup.sigstore.json"
+          $h = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item $setup).Length
+          $name = $env:SETUP_NAME
+          $wf = "$repo/.github/workflows/release.yml"
+
+          $lines = @(
+            "## 轻译 v$($env:QY_VER) —— GitHub 自动构建与来源证明",
+            "",
+            "本安装包由 GitHub Actions 工作流 ``$wf`` 从标签 ``$tag`` 对应的公开源码自动构建，并已生成 **GitHub Artifact Attestation（构建来源证明）**。",
+            "",
+            "### 下载与安装",
+            "- 下载下方 Assets 中的 ``$name``，双击按中文向导安装（默认安装到 ``%LocalAppData%\Programs\QingYi``，也可自选目录）。",
+            "- 卸载：通过 Windows「设置 → 应用 → 轻译」，默认保留 ``%AppData%\轻译`` 中的配置、密钥与历史记录。",
+            "- 首次使用「识别文字 / 截图翻译」即可直接离线 OCR，无需另外下载模型。",
+            "",
+            "### 验证文件未被篡改且出自本仓库",
+            "1. 核对 SHA-256（也可下载 ``SHA256SUMS.txt`` 对照）：",
+            "    Get-FileHash .\$name -Algorithm SHA256",
+            "2. 在线验证 GitHub 来源证明（需安装 GitHub CLI 并执行过一次 gh auth login）：",
+            "    gh attestation verify .\$name --repo $repo --signer-workflow $wf --deny-self-hosted-runners",
+            "3. 离线验证来源证明（把 ``$name.sigstore.json`` 下载到同一目录）：",
+            "    gh attestation verify .\$name --bundle .\$name.sigstore.json --repo $repo --signer-workflow $wf --deny-self-hosted-runners",
+            "",
+            "> 说明：以上为 GitHub 构建来源证明（绑定本仓库与工作流身份），不是 Windows Authenticode 商业代码签名证书；程序未做 Authenticode 签名，若 SmartScreen 提示请点击「更多信息 → 仍要运行」。",
+            "",
+            "### 文件信息",
+            "- 文件大小：$size 字节",
+            "- SHA-256：``$h``",
+            "",
+            "### 默认热键",
+            "| 功能 | 默认热键 |",
+            "| --- | --- |",
+            "| 截图 | ``F1`` |",
+            "| 快捷翻译 | ``Alt+C`` |",
+            "| 截图翻译 | ``Alt+X`` |",
+            "| 截图识字 | ``Alt+S`` |",
+            "| 划词翻译开关 | ``Alt+Q`` |",
+            ""
+          )
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          ($lines -join "`n") | Out-File -FilePath $notesFile -Encoding utf8
+
+          gh release view $tag --repo $repo 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists, uploading attested assets with --clobber and updating notes."
+            gh release upload $tag $setup $sums $bundle --repo $repo --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+            gh release edit $tag --repo $repo --title "轻译 v$($env:QY_VER)" --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
+          } else {
+            gh release create $tag $setup $sums $bundle --repo $repo --title "轻译 v$($env:QY_VER)" --notes-file $notesFile --generate-notes --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
+
+      - name: Verify published release by anonymous download
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          $dlDir = Join-Path $env:RUNNER_TEMP "anon_dl"
+          New-Item -ItemType Directory -Force -Path $dlDir | Out-Null
+          $url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:GITHUB_REF_NAME)/$($env:SETUP_NAME)"
+          $dlPath = Join-Path $dlDir $env:SETUP_NAME
+          Invoke-WebRequest -Uri $url -OutFile $dlPath
+          $localH = (Get-FileHash "release/$($env:SETUP_NAME)" -Algorithm SHA256).Hash
+          $dlH = (Get-FileHash $dlPath -Algorithm SHA256).Hash
+          if ($localH -ne $dlH) { throw "Anonymous download hash mismatch: $localH vs $dlH" }
+          Write-Host "Anonymous download verified OK: sha256=$dlH"

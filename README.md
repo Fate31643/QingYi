@@ -16,6 +16,25 @@ Windows 桌面翻译工具：划词即出「翻译 / 复制」两个图标，另
 
 开源许可：**Apache License 2.0**（见根目录 `LICENSE`；第三方组件遵循各自许可证，完整许可文本已内嵌在软件「设置 → 关于」中）。
 
+### 下载校验与 GitHub 来源证明
+
+由 GitHub Actions 自动构建发布的安装包（带 `.sigstore.json` 与 `SHA256SUMS.txt` 附件的版本）附有 **GitHub Artifact Attestation（构建来源证明）**：它用本仓库的 GitHub 工作流身份签名，证明该文件由本仓库 `.github/workflows/release.yml` 从对应标签源码构建且未被篡改。下载后任选一种方式验证：
+
+1. **核对 SHA-256**（与 Release 说明或 `SHA256SUMS.txt` 中的值比对）：
+   ```powershell
+   Get-FileHash .\QingYi_Setup_vX.Y.Z.exe -Algorithm SHA256
+   ```
+2. **在线验证来源证明**（需安装 [GitHub CLI](https://cli.github.com/) 并先执行一次 `gh auth login`）：
+   ```powershell
+   gh attestation verify .\QingYi_Setup_vX.Y.Z.exe --repo Fate31643/QingYi --signer-workflow Fate31643/QingYi/.github/workflows/release.yml --deny-self-hosted-runners
+   ```
+3. **离线验证来源证明**（把 Release 中的 `QingYi_Setup_vX.Y.Z.exe.sigstore.json` 下载到安装包同目录，不用登录 GitHub）：
+   ```powershell
+   gh attestation verify .\QingYi_Setup_vX.Y.Z.exe --bundle .\QingYi_Setup_vX.Y.Z.exe.sigstore.json --repo Fate31643/QingYi --signer-workflow Fate31643/QingYi/.github/workflows/release.yml --deny-self-hosted-runners
+   ```
+
+> 说明：GitHub 来源证明解决「这个安装包确实出自本仓库、没有被掉包」；它**不是 Windows Authenticode 商业证书签名**，因此 SmartScreen 仍可能提示「未知发布者」。`v1.1.0` 及更早由维护者本地打包发布的安装包以 Release 说明中的 SHA-256 校验为准，后续由自动工作流构建的标签版本会自带来源证明。
+
 | 操作 | 说明 |
 | --- | --- |
 | 划词 | 在任意程序里**拖动选中**或**双击选词**，旁边浮出两个等大的黑色图标：「译」= 翻译，右侧叠框图标 = 复制 |
@@ -84,6 +103,7 @@ Windows 桌面翻译工具：划词即出「翻译 / 复制」两个图标，另
 ```
 QingYi/
 ├─ README.md / LICENSE / VERSION / requirements.txt
+├─ .github/workflows/release.yml  GitHub Actions 自动构建 + 来源证明（actions/attest）+ 发布 Release 工作流
 ├─ build_installer.ps1       一键构建安装包入口（调用 installer/build_installer.py）
 ├─ build.ps1                 打包单文件便携版脚本（把 OCR 组件与许可文本内嵌进 轻译.exe）
 ├─ installer/
@@ -189,6 +209,16 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 源码运行模式不支持注册开机自启，需使用安装版或打包后的 exe。
 
 另外：`licenses/THIRD_PARTY_LICENSES.txt` 已随仓库提供，`build.ps1` 直接使用；`licenses/build_licenses.py` 仅供维护者按当时依赖的精确版本重新汇总许可原文时参考。
+
+### 4. GitHub 自动构建与来源证明发版
+
+仓库已配置 `.github/workflows/release.yml`（Windows runner 自动拉取 OCR 与 Inno Setup 6.7.3 + 中文语言包，无需本机手工打包）：
+
+- **正式发布（推送标签触发）**：
+  1. 修改根目录 `VERSION`（如改为 `1.1.1`），提交并推送到 `main`（标签名必须与 `VERSION` 一致为 `v1.1.1`，否则门禁拒绝构建）。
+  2. 推送标签：`git tag v1.1.1` 后 `git push origin v1.1.1`（或在 GitHub 网页新建同名标签的 Release 也可触发）。
+  3. 工作流自动完成：安装依赖 → 拉取 OCR → PyInstaller onedir + Inno 打包 → 版本与内嵌许可校验 → `actions/attest` 生成 **GitHub Artifact Attestation** → CI 内用 `gh attestation verify` 分别做离线与在线自验 → 把安装包、`SHA256SUMS.txt`、`.sigstore.json` 上传到对应 Release 并设为 Latest → 最后按**无登录访客链接**下载核对哈希。
+- **手动试跑（不发布 Release、不动任何线上安装包）**：在 GitHub「Actions → Release (build + GitHub attestation) → Run workflow」手动触发；会完整跑构建、签名与验证，并把产物作为工作流附件（保留 7 天）保存，供本机下载实测 `gh attestation verify`。
 
 ## 第三方组件与致谢
 
