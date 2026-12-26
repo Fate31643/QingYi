@@ -26,7 +26,7 @@ from config import (
 from runlog import LOG_DIR
 from theme import ConfirmDialog, SnowComboBox, current_palette, icon, make_logo_pixmap
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 # ================================================================ 通用小组件
@@ -1016,7 +1016,7 @@ class SettingsWindow(QWidget):
         lay.addWidget(head)
 
         card, cl = _card("数据与配置")
-        mode_txt = "便携模式（使用程序目录下的 config.json）" if PORTABLE else "标准模式（配置存用户目录，程序单文件可分发）"
+        mode_txt = "便携模式（使用程序目录下的 config.json）" if PORTABLE else "标准模式（配置与历史存用户目录）"
         cl.addWidget(_label(
             f"{mode_txt}\n"
             f"用户设置：{CONFIG_FILE}\n"

@@ -1,10 +1,17 @@
-# 轻译（QingYi）v1.0.0
+# 轻译（QingYi）v1.1.0
 
 Windows 桌面翻译工具：划词即出「翻译 / 复制」两个图标，另有快捷翻译浮层、原生分辨率截图编辑、截图翻译、截图识字；支持微软免费引擎、百度翻译开放平台 API 与大模型（OpenAI 兼容）API。
 
 ## 快速开始
 
-- **直接下载使用（推荐）**：到 [Releases](https://github.com/Fate31643/QingYi/releases) 下载 `轻译.exe`，双击运行即可 —— 启动后只在托盘待命，不弹窗。离线 OCR 已内嵌进 exe，无需另装组件。
+- **下载安装版（推荐）**：到 [Releases](https://github.com/Fate31643/QingYi/releases/latest) 下载 `QingYi_Setup_v1.1.0.exe`，双击按中文安装向导安装：
+  - 默认安装到 `%LocalAppData%\Programs\QingYi`（按当前用户安装，默认无需管理员权限；也可在向导「选择目标位置」页自行改为其它目录，例如 `D:\Apps\QingYi`）。
+  - 离线 OCR（PP-OCRv6）已随安装包自带并装到安装目录的 `components\ocr`，**安装后立即可用，无需首次释放或联网下载模型**。
+  - 提供开始菜单「轻译」与桌面快捷方式，支持 Windows「设置 → 应用」标准卸载；开机自启（若开启）自动指向安装后的程序路径。
+  - 主程序文件名为 `QingYi.exe`（启动后只在托盘待命，不弹窗；界面与托盘名称均为「轻译」）。
+  - **卸载**：通过「设置 → 应用 → 轻译」或开始菜单「卸载 轻译」卸载；卸载会自动结束正在运行的轻译并清理其开机自启项，**默认保留 `%AppData%\轻译` 下的用户配置、API 密钥与历史记录**（如需彻底清除可手动删除该文件夹）。
+  - 程序未做商业代码签名，若 Windows SmartScreen 拦截，点击「更多信息」→「仍要运行」。
+- **历史单文件绿色版**：`v1.0.0` 及更早的 Release 提供单文件 `QingYi.exe`（内嵌 OCR、解压到临时目录运行）；也可按下文自行用 `build.ps1` 打包单文件版。安装版与绿色版共用 `%AppData%\轻译` 配置，同一时刻单实例运行（同时只会有一个实例驻留托盘）。
 - **从源码运行 / 自行打包**：见下文「从源码运行 / 重新打包」。注意离线 OCR 二进制组件（约 32 MB）**不随源码仓库分发**（已被 `.gitignore` 忽略），打包前需按说明放置到 `components/ocr`。
 
 开源许可：**Apache License 2.0**（见根目录 `LICENSE`；第三方组件遵循各自许可证，完整许可文本已内嵌在软件「设置 → 关于」中）。
@@ -36,7 +43,7 @@ Windows 桌面翻译工具：划词即出「翻译 / 复制」两个图标，另
 - 截图翻译（原位覆盖对齐优化）：按每行像素测量真实墨迹框（阈值 + 行投影，跳过行首图标与圆点，避免遮挡图标）确定文字左缘与基线中心；段落分组收紧（行距阈值 0.55 倍字高），译文行数与原行数一致时逐行槽位对齐，不一致时按原文段高均分槽位并保持字号接近原字高；每槽底色单独采样原文外圈中位色，宽度只取覆盖原文与译文所需宽度，避免糊住右侧内容。`翻译` 按钮带选中态，再点一次切换原文。
 - 外观：浅色 / 深色 / 跟随系统；无边框圆角卡片；字体仿照 SnowAir 使用系统字体（Microsoft YaHei / Microsoft YaHei UI，西文与 emoji 回退 Segoe UI / Segoe UI Emoji），字号整体放大一号；设置窗口自绘标题栏与外圈投影（淡且平滑渐隐的阴影随窗口自绘，下拉弹窗打开时不消失），可拖动 / 边缘缩放 / 最大化；所有弹出菜单自绘单层圆角边框，输入框右键菜单为白底中文。
 - 托盘常驻、单实例（再次运行会唤出已有实例的设置窗口）、开机自启、全局热键；数据布局仿 SnowAir：用户配置默认存 `%AppData%\轻译`，exe 旁放 `config.json` 即切换便携模式（本机历史 `local.json` 始终留 `%AppData%\轻译`）。
-- 命令行：`轻译.exe --enter=quick|settings|screenshot|ocr`、`--reset`（重置配置，不动历史）、`--auto-start`（自启时静默进托盘）。
+- 命令行：`QingYi.exe --enter=quick|settings|screenshot|ocr`、`--reset`（重置配置，不动历史）、`--auto-start`（自启时静默进托盘）。
 
 ## 翻译服务与回退
 
@@ -69,26 +76,34 @@ Windows 桌面翻译工具：划词即出「翻译 / 复制」两个图标，另
 - **管理员权限窗口**：普通权限运行时收不到其选区/热键，需右键以管理员身份运行轻译。
 - **截图**：先整屏截原生像素再变暗后框选（静态截图框选）。显示与导出均按原生像素 1:1；本机单屏 1920×1080 逻辑 / 200% 缩放下验证：框选 300×200 逻辑 = 产物 600×400 像素，与屏幕像素一致。多显示器与混合 DPI 仅做虚拟桌面合并与比例换算，**未实测**。
 - **未包含的 SnowAir 模块**：屏幕录制、演示画布、长截图、包浆 / 水印 / 反色 / 多边形 / 星形等扩展标注；贴图不含透明度和描边设置；截图识别结果为独立结果窗口（非 SnowAir 的原位可编辑文本层），悬停高亮为窗口级（非元素级）；原图覆盖翻译不含逐词彩色采样与长按对比；语言方向被指定而原文含路径/代码等无需翻译片段时，这些片段保持原文不覆盖。
-- **离线 OCR**：PP-OCRv6 模型已内嵌进 `轻译.exe`（需 CPU 支持 AVX2/FMA）；首次识别自动释放到 `%AppData%\轻译\plugin`（若 exe 同级已有完整 `components\ocr` 则优先直接用），后续秒开。
+- **离线 OCR**：PP-OCRv6 模型随安装包提供（需 CPU 支持 AVX2/FMA）。**安装版**直接把模型装在安装目录 `components\ocr`，运行时优先直接读取，启动即用；**自打单文件便携版**内嵌在 exe 内，首次识别释放到 `%AppData%\轻译\plugin` 后复用（exe 同级若有完整 `components\ocr` 也会优先使用）。
 - 快捷翻译浮层唤醒时不抢焦点；点击输入框才进入编辑。未固定时点外部/失焦/按 Esc 收起；固定后常驻置顶，直到点关闭或再按 `Alt+C`。
 
 ## 目录结构
 
 ```
 QingYi/
-├─ README.md / LICENSE / requirements.txt
-├─ build.ps1                 打包脚本（把 OCR 组件与许可文本内嵌进单文件 轻译.exe）
+├─ README.md / LICENSE / VERSION / requirements.txt
+├─ build_installer.ps1       一键构建安装包入口（调用 installer/build_installer.py）
+├─ build.ps1                 打包单文件便携版脚本（把 OCR 组件与许可文本内嵌进 轻译.exe）
+├─ installer/
+│  ├─ build_installer.py     两段式安装包构建脚本（PyInstaller onedir -> Inno Setup）
+│  ├─ qingyi_onedir.spec     PyInstaller onedir 配置（主程序 QingYi.exe，不含重复内嵌 OCR）
+│  ├─ setup.iss              Inno Setup 标准安装包脚本（简体中文向导、免提权安装、自启与卸载处理）
+│  └─ version_info.txt       Windows 版本资源（由 build_installer.py 按 VERSION 自动生成）
 ├─ assets/                   应用图标 logo.ico / logo.png
-├─ licenses/                 第三方许可汇总文本、生成脚本与上游原文（THIRD_PARTY_LICENSES.txt 内嵌进 exe）
+├─ licenses/                 第三方许可汇总文本、生成脚本与上游原文（THIRD_PARTY_LICENSES.txt 内嵌进程序）
 ├─ tools/fetch_ocr.py        一键下载离线 OCR 组件到 components/ocr
 ├─ src/                      源码（Python + PySide6，含 uia_gen COM 包装）
 ├─ components/ocr/           【不入库，需按下文自行准备】离线 OCR 运行库与 PP-OCRv6 模型
-└─ 轻译.exe                  【不入库】本地打包产物
+├─ release/                  【不入库】安装包构建产物（QingYi_Setup_vX.Y.Z.exe）
+└─ 轻译.exe                  【不入库】build.ps1 生成的单文件便携版产物
 ```
 
-### 单文件分发
+### 安装版与便携版分发
 
-**只需分发 `轻译.exe` 这一个文件**：离线 OCR 已内嵌，首次使用「识别文字 / 截图翻译」时自动释放到 `%AppData%\轻译\plugin`。你的用户配置、历史、缓存与日志都在系统用户目录下，**不在 exe 里、也不会出现在 exe 所在文件夹**，单独拷走 `轻译.exe` 不会带出任何 API 密钥或翻译历史。
+- **安装版（主推）**：分发 `QingYi_Setup_vX.Y.Z.exe` 一个安装文件即可。安装目录内包含 `QingYi.exe`、`_internal\` 运行库与 `components\ocr\` 离线 OCR；用户配置、密钥、历史与日志仍存于 `%AppData%\轻译` 和 `%LocalAppData%\轻译`，**不会被打进安装包或留在安装目录**（除非用户自己往安装目录放入 `config.json` 主动开启便携模式）。
+- **单文件便携版（自行打包）**：运行 `build.ps1` 得到的单个 `轻译.exe` 可独立拷走分发，OCR 首次使用时释放到 `%AppData%\轻译\plugin`。配置、密钥与历史同样在系统用户目录，不随 exe 泄露。
 
 ### 数据与日志位置（仿 SnowAir）
 
@@ -98,7 +113,7 @@ QingYi/
 | 本机数据 `local.json` | `%AppData%\轻译\local.json` | 保存**快捷翻译**历史（`history` 节，最多 100 个会话，可在快捷翻译右上角「翻译历史」查看/清空）；**划词翻译与截图识字/截图翻译不记录历史** |
 | 缓存 `Cache` | `%LocalAppData%\轻译\Cache` | 下拉框箭头图标缓存（`Cache\UI\`）等；设置页「数据与配置 → 打开缓存目录」（位于「打开日志目录」旁）可一键打开 |
 | 日志 `Logs` | `%LocalAppData%\轻译\Logs\QingYi-YYYY-MM-DD.log` | 按天分文件，自动清理 14 天前旧日志；记录启动、OCR 释放、配置写入失败与未捕获异常 |
-| 离线 OCR 插件 | `%AppData%\轻译\plugin` | 内嵌组件首次释放目录（优先读 exe 同级完整 `components\ocr`） |
+| 离线 OCR 插件 | 安装目录 `components\ocr`（安装版）；`%AppData%\轻译\plugin`（单文件版释放） | 查找顺序：exe 同级完整 `components\ocr` → `%AppData%\轻译\plugin` → 包内内嵌组件释放 |
 
 `config.json` 关键字段：`default_provider`、`source_lang`、`target_lang`、`theme`、`baidu.{appid,secret}`、`llm.{base_url,api_key,model,system_prompt}`、`selection.{enabled,drag,double_click}`、`hotkeys.{screenshot,quick_translate,screenshot_translate,screenshot_ocr,selection_toggle}`、`tray_click`、`auto_start`。密钥为明文保存在该 JSON 中，请勿把填过密钥的 `config.json` 发给别人。点设置里「重置配置」或命令行 `--reset` 会备份为 `config.json.bak` 并恢复默认设置（不动翻译历史，便携模式下保留 `config.json` 占位）。配置写入失败不再静默忽略，会弹托盘通知并写入日志。
 
@@ -152,16 +167,26 @@ components/ocr/
    └─ ppocr_keys.txt
 ```
 
-程序只校验上表 5 个核心文件（`lw_ppocr_c.dll` 与 4 个模型/字典文件）存在且非空；`pack.id` / `runtime.id` 只是版本标记，可写可不写。打包时 `build.ps1` 会把整个 `components/ocr` 内嵌进 `轻译.exe`，运行时也可优先使用 exe 同级的 `components/ocr` 目录。
+程序只校验上表 5 个核心文件（`lw_ppocr_c.dll` 与 4 个模型/字典文件）存在且非空；`pack.id` / `runtime.id` 只是版本标记，可写可不写。打单文件便携版时 `build.ps1` 会把 `components/ocr` 内嵌进 `轻译.exe`；打安装包时 `setup.iss` 会把 `components/ocr` 原样装进安装目录（优先被程序直接读取）。
 
 ### 3. 运行与打包
 
 ```powershell
-python src\main.py                                   # 源码运行（托盘常驻；直接读取项目根目录 components\ocr）
-powershell -ExecutionPolicy Bypass -File .\build.ps1  # 打包生成根目录 轻译.exe（内嵌 OCR 与许可文本）
+python src\main.py                                         # 源码运行（托盘常驻；直接读取项目根目录 components\ocr）
+
+# 打标准安装包（推荐分发方式）：PyInstaller onedir + Inno Setup -> release/QingYi_Setup_v<VERSION>.exe
+python installer\build_installer.py                        # 或 powershell -ExecutionPolicy Bypass -File .\build_installer.ps1
+
+# 打单文件便携版（自包含单 exe）：-> 根目录 轻译.exe（内嵌 OCR 与许可文本）
+powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-源码运行模式不支持注册开机自启，需使用打包后的 exe。
+打标准安装包额外需要 **Inno Setup 6**（含中文语言包 `ChineseSimplified.isl`）：
+- 可用官方安装包免管理员安装：`innosetup-6.7.3.exe /VERYSILENT /CURRENTUSER /DIR=E:\Tools\InnoSetup`，并将 `ChineseSimplified.isl` 放入安装目录的 `Languages\`（上游仓库 `jrsoftware/issrc` 的 `Files/Languages/Unofficial/` 目录内提供）。
+- 构建脚本会自动在常见安装路径中查找 `ISCC.exe`，也可通过 `python installer\build_installer.py --iscc "C:\路径\ISCC.exe"` 或环境变量 `ISCC_PATH` 显式指定。
+- 版本号唯一权威源为根目录 `VERSION` 文件；`build_installer.py` 会自动同步 `src/settings_ui.py` 的 `VERSION`、`installer/version_info.txt` 以及传给 Inno 编译器的版本宏，避免版本号漏改。
+
+源码运行模式不支持注册开机自启，需使用安装版或打包后的 exe。
 
 另外：`licenses/THIRD_PARTY_LICENSES.txt` 已随仓库提供，`build.ps1` 直接使用；`licenses/build_licenses.py` 仅供维护者按当时依赖的精确版本重新汇总许可原文时参考。
 

@@ -1,11 +1,18 @@
 # 打包产物与构建临时目录
 轻译.exe
 build_tmp/
+build_installer/
+dist_installer/
+build/
+dist/
+release/
 *.spec
+!installer/*.spec
 
-# Python 缓存
+# Python 缓存与虚拟环境
 __pycache__/
 *.py[cod]
+.venv/
 
 # 离线 OCR 二进制组件（约 32 MB，不随源码仓库分发；获取方式见 README「从源码运行 / 重新打包」）
 components/ocr/
