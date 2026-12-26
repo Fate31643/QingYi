@@ -1,0 +1,22 @@
+图标与 Logo 溯源说明（不分发到 exe 内，仅留源码工程备查）
+=====================================================================
+
+1. Logo 图形（assets/logo.png、assets/logo.ico，logo.ico 作为 Windows 文件图标编入 exe）
+- 生成字体：Noto Sans SC Bold（思源黑体），仅用于在开发机本地离线绘制一次位图，随后删除字体文件。
+- 字体来源：https://github.com/notofonts/noto-cjk （文件路径 Sans/SubsetOTF/SC/NotoSansSC-Bold.otf）
+- 字体内部版权与许可字段（实测）：Copyright © 2014-2021 Adobe (http://www.adobe.com/)；
+  License: SIL Open Font License, Version 1.1（原文备份于 upstream_raw/noto_OFL.txt）。
+- 字体文件是否随软件分发：否。exe 及安装包内不包含任何 .ttf/.ttc/.otf 字体文件。
+- 位图/logo 许可依据：SIL OFL 官方 FAQ 第 1.1、1.1.1、1.13 条（https://openfontlicense.org/ofl-faq/），
+  用 OFL 字体创作的图形/logo 归创作者所有，不受 OFL 约束，无需随图形附带 OFL 文本。
+- 生成参数：S=1024（4倍超采样后 Lanczos 缩小），渐变 (60,210,115)->(31,165,85)，圆角 0.24*S，字号 0.58*S。
+- SHA256(logo.png) = 8dc7db066e1208fff592c176ebb210305440f41154f75f3bb49668202f0026d2
+- SHA256(logo.ico) = 1c8656deafb1e056257d602220d4fd4cc6722b99444ec65c2d62f322f9cf6c73
+
+2. 界面全部 SVG 图标（src/theme.py _ICON_SVG）
+- 全部为代码中手写的简单几何图形/直线坐标，未从任何字体文件（含微软雅黑、SnowAirIcons.ttf / iconfont.cn 字库）提取字形轮廓。
+- 其中 "select"（选择光标）为直边多边形直线 path（无曲线 C 段），由本项目代码直接编写。
+
+3. 界面字体
+- 运行时通过 Qt 调用用户 Windows 系统已安装的字体栈："Microsoft YaHei", "Microsoft YaHei UI", "Segoe UI", "Segoe UI Emoji", sans-serif（许可声明查看器用 Consolas）。
+- 依据微软官方 Font Redistribution FAQ（https://learn.microsoft.com/en-us/typography/fonts/font-faq），Windows 应用可调用系统字体在屏幕渲染内容，不随应用分发字体文件即合规。
