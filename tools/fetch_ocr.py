@@ -20,6 +20,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 VERSION = "1.3.0"
 BASE_URL = f"https://github.com/lxw112190/lw.PPOCR.C/releases/download/v{VERSION}"
 MSVC_ZIP = f"lw.PPOCR.C-{VERSION}-windows-x64-msvc.zip"

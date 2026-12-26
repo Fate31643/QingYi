@@ -12,6 +12,10 @@ permissions:
   attestations: write
   artifact-metadata: write
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
