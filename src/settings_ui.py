@@ -26,7 +26,7 @@ from config import (
 from runlog import LOG_DIR
 from theme import ConfirmDialog, SnowComboBox, current_palette, icon, make_logo_pixmap
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 
 
 # ================================================================ 通用小组件
