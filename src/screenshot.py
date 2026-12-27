@@ -7,6 +7,7 @@ import math
 import re
 import threading
 import time
+import traceback
 from ctypes import wintypes
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
 import offline_engine
 import providers
 from config import CONFIG
-from screen_capture import grab_screens
+from screen_capture import grab_screens, release_sessions
 from theme import RoundMenu, current_palette, icon
 
 ACCENT = "#34C759"                 # SnowAir 选区 / 工具栏强调色
@@ -3309,6 +3310,27 @@ class ScreenshotController(QObject):
 
     def _clear_overlay(self, *args):
         self._overlay = None
+        self._release_heavy()
+
+    def _release_heavy(self, attempt: int = 0):
+        """截图流程收尾：立刻归还 DXGI 会话（约 150MB）与离线 OCR 引擎（约 700MB）。
+
+        OCR 引擎若正被后台识别/翻译线程占着（原位覆盖翻译在关窗后还要跑一会儿），
+        非阻塞地跳过并稍后重试，绝不卡 UI；最多重试 8 次（约 10 秒）。
+        """
+        try:
+            release_sessions()
+        except Exception:
+            pass
+        try:
+            if offline_engine.ocr_unload("截图流程结束", wait=False):
+                return
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return
+        if attempt < 8:
+            QTimer.singleShot(1200, lambda a=attempt: self._release_heavy(a + 1))
 
     def close_all(self):
         if self._overlay is not None:

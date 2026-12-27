@@ -4,7 +4,6 @@ from __future__ import annotations
 import ctypes
 import os
 import threading
-import time
 from ctypes import POINTER, Structure
 from ctypes import c_char, c_char_p, c_float, c_int32, c_uint32, c_uint64, c_void_p
 from pathlib import Path
@@ -144,8 +143,6 @@ class _Res(Structure):
 
 
 class _OcrEngine:
-    IDLE_UNLOAD_S = 120.0  # 空闲多少秒后释放引擎（首次识别约 0.25 秒，可承受）
-
     def __init__(self):
         self.lock = threading.RLock()
         self.dll = None
@@ -157,9 +154,6 @@ class _OcrEngine:
         self.cap_lines = 0
         self.cap_text = 0
         self._dll_dir = None
-        self._last_use = 0.0
-        self._idle_timer = None
-        self._timer_lock = threading.Lock()
 
     def available(self) -> bool:
         rt, md = _resolve_ocr_dir() / "runtime", _resolve_ocr_dir() / "models"
@@ -231,9 +225,8 @@ class _OcrEngine:
         self.cap_lines = cap_lines
         self.cap_text = cap_text
         self.loaded = True
-        self._last_use = time.monotonic()
 
-    # ------------------------------------------------------------ 空闲释放
+    # ------------------------------------------------------------ 立即释放
     def _release_locked(self) -> bool:
         """调用方已持 self.lock：释放引擎句柄与预分配缓冲（约 700MB）。"""
         handle, dll = self.handle, self.dll
@@ -253,15 +246,25 @@ class _OcrEngine:
                 pass
         return released
 
-    def unload(self, reason: str = "") -> bool:
-        """立即释放引擎内存；下次识别会自动重新加载。"""
-        with self._timer_lock:
-            if self._idle_timer is not None:
-                self._idle_timer.cancel()
-                self._idle_timer = None
+    def unload(self, reason: str = "", wait: bool = True) -> bool:
+        """释放引擎内存；下次识别会自动重新加载。
+
+        wait=False：若此刻正在识别就立刻返回 False，绝不阻塞调用方（UI 线程用）。
+        """
+        if not wait:
+            if not self.lock.acquire(blocking=False):
+                return False
+            try:
+                return self._unload_locked(reason)
+            finally:
+                self.lock.release()
         with self.lock:
-            was_loaded = self.loaded or self.handle is not None
-            self._release_locked()
+            return self._unload_locked(reason)
+
+    def _unload_locked(self, reason: str) -> bool:
+        """调用方已持 self.lock。"""
+        was_loaded = self.loaded or self.handle is not None
+        self._release_locked()
         if was_loaded and reason:
             try:
                 from runlog import log as runlog
@@ -270,44 +273,16 @@ class _OcrEngine:
                 pass
         return was_loaded
 
-    def _schedule_idle_unload(self) -> None:
-        """每次识别成功后重置空闲计时。"""
-        with self._timer_lock:
-            if self._idle_timer is not None:
-                self._idle_timer.cancel()
-            t = threading.Timer(self.IDLE_UNLOAD_S, self._on_idle_timeout)
-            t.daemon = True
-            self._idle_timer = t
-            t.start()
-
-    def _on_idle_timeout(self) -> None:
-        with self._timer_lock:
-            self._idle_timer = None
-        with self.lock:
-            if not self.loaded and self.handle is None:
-                return
-            idle = time.monotonic() - self._last_use
-            if idle < self.IDLE_UNLOAD_S - 1.0:
-                # 期间又有识别，重新排程
-                self._schedule_idle_unload()
-                return
-            self._release_locked()
-        try:
-            from runlog import log as runlog
-            runlog(f"离线 OCR 引擎空闲 {self.IDLE_UNLOAD_S:.0f} 秒，已释放内存")
-        except Exception:
-            pass
-
     def recognize(self, pil_image) -> list[dict]:
-        """返回识别行列表：[{text, score, x, y, w, h}]，按阅读顺序排序。"""
+        """返回识别行列表：[{text, score, x, y, w, h}]，按阅读顺序排序。
+
+        引擎（约 700MB 提交内存）在加载后保持常驻，直到 `unload()` 被调用——
+        截图流程里由界面的清理解除负责，避免同一流程（原位覆盖翻译要连做
+        检测+识别多次）反复加载。单独快速连做 3 次识别实测仅 157/151/148ms。
+        """
         with self.lock:
             self._ensure()
-            self._last_use = time.monotonic()
-            try:
-                return self._recognize_locked(pil_image)
-            finally:
-                self._last_use = time.monotonic()
-                self._schedule_idle_unload()
+            return self._recognize_locked(pil_image)
 
     def _recognize_locked(self, pil_image) -> list[dict]:
         """调用方已持 self.lock：执行一次识别。"""
@@ -442,3 +417,8 @@ def ocr_available() -> bool:
 
 def ocr_image(pil_image) -> list[dict]:
     return _ocr_engine.recognize(pil_image)
+
+
+def ocr_unload(reason: str = "", wait: bool = True) -> bool:
+    """释放引擎占用的内存（约 700MB），下次识别自动重载；wait=False 绝不阻塞。"""
+    return _ocr_engine.unload(reason, wait)

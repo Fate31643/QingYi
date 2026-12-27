@@ -660,6 +660,15 @@ def _release_all():
 atexit.register(_release_all)
 
 
+def release_sessions() -> None:
+    """立即释放 DXGI 桌面复制会话（HDR 屏每个约 150MB 提交内存），下次抓屏自动重建。
+
+    会话缓存本意是连续抓屏免重建，但闲置回收要等 5 秒，用户看到的是任务管理器
+    里持续偏高的内存；截图流程结束时主动调本函数即可马上落回基线。
+    """
+    _release_all()
+
+
 # ---------------------------------------------------------------- 对外入口
 def grab_screens(all_screens: bool = True) -> Image.Image:
     """截取虚拟桌面（物理像素 RGB 图像），行为尺寸与 ImageGrab.grab(all_screens=True) 一致。
