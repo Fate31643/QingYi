@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import os
 import threading
+import time
 from ctypes import POINTER, Structure
 from ctypes import c_char, c_char_p, c_float, c_int32, c_uint32, c_uint64, c_void_p
 from pathlib import Path
@@ -143,6 +144,8 @@ class _Res(Structure):
 
 
 class _OcrEngine:
+    IDLE_UNLOAD_S = 120.0  # 空闲多少秒后释放引擎（首次识别约 0.25 秒，可承受）
+
     def __init__(self):
         self.lock = threading.RLock()
         self.dll = None
@@ -151,6 +154,12 @@ class _OcrEngine:
         self.textbuf = None
         self.loaded = False
         self.poisoned = False
+        self.cap_lines = 0
+        self.cap_text = 0
+        self._dll_dir = None
+        self._last_use = 0.0
+        self._idle_timer = None
+        self._timer_lock = threading.Lock()
 
     def available(self) -> bool:
         rt, md = _resolve_ocr_dir() / "runtime", _resolve_ocr_dir() / "models"
@@ -173,9 +182,9 @@ class _OcrEngine:
         if not self.available():
             raise RuntimeError(f"离线 OCR 组件不可用（内嵌释放失败或文件缺失：{ocr_dir}）")
         try:
-            os.add_dll_directory(str(ocr_rt))
+            self._dll_dir = os.add_dll_directory(str(ocr_rt))
         except Exception:
-            pass
+            self._dll_dir = None
         dll = ctypes.CDLL(str(ocr_rt / "lw_ppocr_c.dll"))
         dll.lw_ocr_options_init.argtypes = [POINTER(_Opt)]
         dll.lw_ocr_info_init.argtypes = [POINTER(_Info)]
@@ -222,66 +231,141 @@ class _OcrEngine:
         self.cap_lines = cap_lines
         self.cap_text = cap_text
         self.loaded = True
+        self._last_use = time.monotonic()
+
+    # ------------------------------------------------------------ 空闲释放
+    def _release_locked(self) -> bool:
+        """调用方已持 self.lock：释放引擎句柄与预分配缓冲（约 700MB）。"""
+        handle, dll = self.handle, self.dll
+        self.handle = None
+        self.dll = None
+        self.lines = None
+        self.textbuf = None
+        self.cap_lines = 0
+        self.cap_text = 0
+        self.loaded = False
+        released = False
+        if handle is not None and dll is not None:
+            try:
+                dll.lw_ocr_free(handle)
+                released = True
+            except Exception:
+                pass
+        return released
+
+    def unload(self, reason: str = "") -> bool:
+        """立即释放引擎内存；下次识别会自动重新加载。"""
+        with self._timer_lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+        with self.lock:
+            was_loaded = self.loaded or self.handle is not None
+            self._release_locked()
+        if was_loaded and reason:
+            try:
+                from runlog import log as runlog
+                runlog(f"离线 OCR 引擎已释放内存（{reason}）")
+            except Exception:
+                pass
+        return was_loaded
+
+    def _schedule_idle_unload(self) -> None:
+        """每次识别成功后重置空闲计时。"""
+        with self._timer_lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+            t = threading.Timer(self.IDLE_UNLOAD_S, self._on_idle_timeout)
+            t.daemon = True
+            self._idle_timer = t
+            t.start()
+
+    def _on_idle_timeout(self) -> None:
+        with self._timer_lock:
+            self._idle_timer = None
+        with self.lock:
+            if not self.loaded and self.handle is None:
+                return
+            idle = time.monotonic() - self._last_use
+            if idle < self.IDLE_UNLOAD_S - 1.0:
+                # 期间又有识别，重新排程
+                self._schedule_idle_unload()
+                return
+            self._release_locked()
+        try:
+            from runlog import log as runlog
+            runlog(f"离线 OCR 引擎空闲 {self.IDLE_UNLOAD_S:.0f} 秒，已释放内存")
+        except Exception:
+            pass
 
     def recognize(self, pil_image) -> list[dict]:
         """返回识别行列表：[{text, score, x, y, w, h}]，按阅读顺序排序。"""
         with self.lock:
             self._ensure()
-            from PIL import Image
-            img = pil_image.convert("RGB")
-            w, h = img.size
-            if w <= 0 or h <= 0:
-                return []
-            # 小图放大、超大图缩小
-            scale = 1.0
-            mx = max(w, h)
-            if mx < 900:
-                scale = min(2.0, 1400.0 / mx)
-            elif mx > 3600:
-                scale = 3600.0 / mx
-            if abs(scale - 1.0) > 0.01:
-                nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-                img = img.resize((nw, nh), Image.Resampling.LANCZOS)
-                w, h = nw, nh
-            if w * h > 64 * 1024 * 1024:
-                raise RuntimeError("图片尺寸过大，无法识别")
-            rgb = img.tobytes()
-            bgr = bytearray(len(rgb))
-            bgr[0::3] = rgb[2::3]
-            bgr[1::3] = rgb[1::3]
-            bgr[2::3] = rgb[0::3]
-            buf = (c_char * len(bgr)).from_buffer(bgr)
-            res = _Res()
-            self.dll.lw_ocr_result_init(ctypes.byref(res))
-            err = _Err()
-            self.dll.lw_error_init(ctypes.byref(err))
-            st = self.dll.lw_ocr_run_bgr_u8(
-                self.handle, buf, len(bgr), w, h, w * 3,
-                self.lines, self.cap_lines, self.textbuf, self.cap_text,
-                ctypes.byref(res), ctypes.byref(err),
-            )
-            if st != 0:
-                msg = bytes(err.message).split(b"\0", 1)[0].decode("utf-8", "replace")
-                raise RuntimeError(f"OCR 识别失败（{st}）{('：' + msg) if msg else ''}")
-            raw = self.textbuf.raw
-            out: list[dict] = []
-            n = min(int(res.line_count), self.cap_lines)
-            for i in range(n):
-                ln = self.lines[i]
-                if ln.text_offset >= len(raw):
-                    continue
-                s = raw[ln.text_offset:ln.text_offset + ln.text_length].decode("utf-8", "replace").strip()
-                if not s:
-                    continue
-                xs = [ln.box.x1, ln.box.x2, ln.box.x3, ln.box.x4]
-                ys = [ln.box.y1, ln.box.y2, ln.box.y3, ln.box.y4]
-                x0, x1 = min(xs) / scale, max(xs) / scale
-                y0, y1 = min(ys) / scale, max(ys) / scale
-                out.append({
-                    "text": s, "score": float(ln.recognition_score),
-                    "x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0,
-                })
-            return _order_lines(out)
+            self._last_use = time.monotonic()
+            try:
+                return self._recognize_locked(pil_image)
+            finally:
+                self._last_use = time.monotonic()
+                self._schedule_idle_unload()
+
+    def _recognize_locked(self, pil_image) -> list[dict]:
+        """调用方已持 self.lock：执行一次识别。"""
+        from PIL import Image
+        img = pil_image.convert("RGB")
+        w, h = img.size
+        if w <= 0 or h <= 0:
+            return []
+        # 小图放大、超大图缩小
+        scale = 1.0
+        mx = max(w, h)
+        if mx < 900:
+            scale = min(2.0, 1400.0 / mx)
+        elif mx > 3600:
+            scale = 3600.0 / mx
+        if abs(scale - 1.0) > 0.01:
+            nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+            img = img.resize((nw, nh), Image.Resampling.LANCZOS)
+            w, h = nw, nh
+        if w * h > 64 * 1024 * 1024:
+            raise RuntimeError("图片尺寸过大，无法识别")
+        rgb = img.tobytes()
+        bgr = bytearray(len(rgb))
+        bgr[0::3] = rgb[2::3]
+        bgr[1::3] = rgb[1::3]
+        bgr[2::3] = rgb[0::3]
+        buf = (c_char * len(bgr)).from_buffer(bgr)
+        res = _Res()
+        self.dll.lw_ocr_result_init(ctypes.byref(res))
+        err = _Err()
+        self.dll.lw_error_init(ctypes.byref(err))
+        st = self.dll.lw_ocr_run_bgr_u8(
+            self.handle, buf, len(bgr), w, h, w * 3,
+            self.lines, self.cap_lines, self.textbuf, self.cap_text,
+            ctypes.byref(res), ctypes.byref(err),
+        )
+        if st != 0:
+            msg = bytes(err.message).split(b"\0", 1)[0].decode("utf-8", "replace")
+            raise RuntimeError(f"OCR 识别失败（{st}）{('：' + msg) if msg else ''}")
+        raw = self.textbuf.raw
+        out: list[dict] = []
+        n = min(int(res.line_count), self.cap_lines)
+        for i in range(n):
+            ln = self.lines[i]
+            if ln.text_offset >= len(raw):
+                continue
+            s = raw[ln.text_offset:ln.text_offset + ln.text_length].decode("utf-8", "replace").strip()
+            if not s:
+                continue
+            xs = [ln.box.x1, ln.box.x2, ln.box.x3, ln.box.x4]
+            ys = [ln.box.y1, ln.box.y2, ln.box.y3, ln.box.y4]
+            x0, x1 = min(xs) / scale, max(xs) / scale
+            y0, y1 = min(ys) / scale, max(ys) / scale
+            out.append({
+                "text": s, "score": float(ln.recognition_score),
+                "x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0,
+            })
+        return _order_lines(out)
 
 
 def _order_lines(lines: list[dict]) -> list[dict]:
