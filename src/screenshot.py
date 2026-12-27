@@ -776,6 +776,10 @@ class ScreenshotOverlay(QWidget):
         self._ocr_mode = ""
         self._ocr_crop: Image.Image | None = None
         self._ocr_anchor = QRect()
+        # 同一选区的识别结果缓存：(原生像素框, lines)。同一选区重复点「译」/失败重试时
+        # 直接复用，不再跑第二次离线 OCR。图像在同一遮罩内是静态的，按框比对即可。
+        self._ocr_box: tuple[int, int, int, int] | None = None
+        self._ocr_cache: tuple[tuple[int, int, int, int], list] | None = None
         self._anim = QTimer(self)
         self._anim.setInterval(15)
         self._anim.timeout.connect(self._on_anim_tick)
@@ -1994,6 +1998,7 @@ class ScreenshotOverlay(QWidget):
         self._commit_text_edit()
         box = self._sel_native_box()
         crop = self.pil_img.crop(box).copy()
+        self._ocr_box = box
         self._ocr_token += 1
         token = self._ocr_token
         self._ocr_busy = True
@@ -2022,6 +2027,8 @@ class ScreenshotOverlay(QWidget):
             return
         self._ocr_lines = lines
         self._ocr_err = str(error or "")
+        if lines and not self._ocr_err and self._ocr_box is not None:
+            self._ocr_cache = (self._ocr_box, lines)
         remain_ms = max(0, int(650 - (time.monotonic() - self._ocr_t0) * 1000))
         QTimer.singleShot(remain_ms, lambda t=token: self._finish_ocr(t))
 
@@ -2175,19 +2182,25 @@ class ScreenshotOverlay(QWidget):
         self.tr_error = False
         self.tr_blocks = []
         self.show_translations = True
-        self.tr_status = "正在识别文字…"
-        self._sync_translate_btn()
-        self._begin_scan_line()
-        self.update()
         box = self._sel_native_box()
         crop = self.pil_img.crop(box).copy()
+        # 同一选区之前识别过就直接复用，省掉一次离线 OCR（失败重试场景很常见）
+        cached = None
+        hit = self._ocr_cache
+        if hit is not None and hit[0] == box and hit[1]:
+            cached = [dict(l) for l in hit[1]]
+        self.tr_status = "正在翻译…" if cached is not None else "正在识别文字…"
+        self._sync_translate_btn()
+        if cached is None:
+            self._begin_scan_line()
+        self.update()
         src = CONFIG.get("source_lang", "auto")
         tgt = CONFIG.get("target_lang", "auto")
         lock = tgt != "auto"
 
         def work():
             try:
-                data = self._compute_translation(token, crop, src, tgt, lock)
+                data = self._compute_translation(token, crop, src, tgt, lock, cached, box)
             except Exception as e:  # noqa
                 data = {"error": str(e) or "翻译失败"}
             self.sig_tr_done.emit(token, data)
@@ -2293,8 +2306,16 @@ class ScreenshotOverlay(QWidget):
             x0, x1 = float(x), float(x + w)
         return {"x0": x0, "x1": x1, "y0": y0, "y1": y1, "h": ink_h, "raw_x0": float(x + left)}
 
-    def _compute_translation(self, token: int, crop: Image.Image, src: str, tgt: str, lock: bool) -> dict:
-        lines = offline_engine.ocr_image(crop)
+    def _compute_translation(self, token: int, crop: Image.Image, src: str, tgt: str, lock: bool,
+                             lines: list[dict] | None = None,
+                             box: tuple[int, int, int, int] | None = None) -> dict:
+        if lines is None:
+            raw = offline_engine.ocr_image(crop)
+            if box is not None and raw:
+                # 存一份副本，后续 _ink 就地写回不会污染缓存
+                self._ocr_box = box
+                self._ocr_cache = (box, [dict(l) for l in raw])
+            lines = raw
         lines = [l for l in lines if (l.get("text") or "").strip()]
         if not lines:
             return {"error": "未识别到文字，请框选更清晰的区域后重试"}
