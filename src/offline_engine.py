@@ -19,6 +19,10 @@ _OCR_RT: Path | None = None
 _OCR_MD: Path | None = None
 _OCR_RESOLVE_LOCK = threading.Lock()
 
+# 识别并行度。DLL 默认按 CPU 核数给（16 核机 → 8），每个 worker 固定预留
+# 约 64~78MB 提交内存（只吃提交额度，不占物理内存），故固定 4 个。
+_MAX_WORKERS = 4
+
 _REQUIRED_REL = (
     "runtime/lw_ppocr_c.dll",
     "models/det.lwm",
@@ -197,6 +201,9 @@ class _OcrEngine:
         opt = _Opt()
         dll.lw_ocr_options_init(ctypes.byref(opt))
         opt.classifier_threshold = 0.7
+        # 并行度固定 4（见 _MAX_WORKERS）：整屏 3840×2160 实测提交内存
+        # 823MB → 511MB（省 312MB），引擎内核耗时几乎不变，整条识别路径 +约 0.1 秒。
+        opt.worker_count = min(_MAX_WORKERS, os.cpu_count() or 1)
         opt.recognizer.target_width = 3200
         err = _Err()
         dll.lw_error_init(ctypes.byref(err))
