@@ -311,12 +311,8 @@ class _OcrEngine:
             w, h = nw, nh
         if w * h > 64 * 1024 * 1024:
             raise RuntimeError("图片尺寸过大，无法识别")
-        rgb = img.tobytes()
-        bgr = bytearray(len(rgb))
-        bgr[0::3] = rgb[2::3]
-        bgr[1::3] = rgb[1::3]
-        bgr[2::3] = rgb[0::3]
-        buf = (c_char * len(bgr)).from_buffer(bgr)
+        bgr = img.tobytes("raw", "BGR")
+        buf = (c_char * len(bgr)).from_buffer_copy(bgr)
         res = _Res()
         self.dll.lw_ocr_result_init(ctypes.byref(res))
         err = _Err()
