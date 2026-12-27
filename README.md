@@ -1,10 +1,10 @@
-# 轻译（QingYi）v1.1.0
+# 轻译（QingYi）v1.1.1
 
 Windows 桌面翻译工具：划词即出「翻译 / 复制」两个图标，另有快捷翻译浮层、原生分辨率截图编辑、截图翻译、截图识字；支持微软免费引擎、百度翻译开放平台 API 与大模型（OpenAI 兼容）API。
 
 ## 快速开始
 
-- **下载安装版（推荐）**：到 [Releases](https://github.com/Fate31643/QingYi/releases/latest) 下载 `QingYi_Setup_v1.1.0.exe`，双击按中文安装向导安装：
+- **下载安装版（推荐）**：到 [Releases](https://github.com/Fate31643/QingYi/releases/latest) 下载 `QingYi_Setup_v1.1.1.exe`，双击按中文安装向导安装：
   - 默认安装到 `%LocalAppData%\Programs\QingYi`（按当前用户安装，默认无需管理员权限；也可在向导「选择目标位置」页自行改为其它目录，例如 `D:\Apps\QingYi`）。
   - 离线 OCR（PP-OCRv6）已随安装包自带并装到安装目录的 `components\ocr`，**安装后立即可用，无需首次释放或联网下载模型**。
   - 提供开始菜单「轻译」与桌面快捷方式，支持 Windows「设置 → 应用」标准卸载；开机自启（若开启）自动指向安装后的程序路径。
@@ -15,6 +15,8 @@ Windows 桌面翻译工具：划词即出「翻译 / 复制」两个图标，另
 - **从源码运行 / 自行打包**：见下文「从源码运行 / 重新打包」。注意离线 OCR 二进制组件（约 32 MB）**不随源码仓库分发**（已被 `.gitignore` 忽略），打包前需按说明放置到 `components/ocr`。
 
 开源许可：**Apache License 2.0**（见根目录 `LICENSE`；第三方组件遵循各自许可证，完整许可文本已内嵌在软件「设置 → 关于」中）。
+
+各版本改了什么见 [CHANGELOG.md](CHANGELOG.md)；每个 Release 的说明里也会自动带上对应版本的改动清单。
 
 ### 下载校验与 GitHub 来源证明
 
@@ -215,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 仓库已配置 `.github/workflows/release.yml`（Windows runner 自动拉取 OCR 与 Inno Setup 6.7.3 + 中文语言包，无需本机手工打包）：
 
 - **正式发布（推送标签触发）**：
-  1. 修改根目录 `VERSION`（如改为 `1.1.1`），提交并推送到 `main`（标签名必须与 `VERSION` 一致为 `v1.1.1`，否则门禁拒绝构建）。
+  1. 修改根目录 `VERSION`（如改为 `1.1.2`），并在 `CHANGELOG.md` 补一条同号的 `## vX.Y.Z` 段落（发版工作流会自动把它写进 Release 说明；没补会带一条提醒），提交并推送到 `main`（标签名必须与 `VERSION` 一致为 `vX.Y.Z`，否则门禁拒绝构建）。
   2. 推送标签：`git tag v1.1.1` 后 `git push origin v1.1.1`（或在 GitHub 网页新建同名标签的 Release 也可触发）。
   3. 工作流自动完成：安装依赖 → 拉取 OCR → PyInstaller onedir + Inno 打包 → 版本与内嵌许可校验 → `actions/attest` 生成 **GitHub Artifact Attestation** → CI 内用 `gh attestation verify` 分别做离线与在线自验 → 把安装包、`SHA256SUMS.txt`、`.sigstore.json` 上传到对应 Release 并设为 Latest → 最后按**无登录访客链接**下载核对哈希。
 - **手动试跑（不发布 Release、不动任何线上安装包）**：在 GitHub「Actions → Release (build + GitHub attestation) → Run workflow」手动触发；会完整跑构建、签名与验证，并把产物作为工作流附件（保留 7 天）保存，供本机下载实测 `gh attestation verify`。

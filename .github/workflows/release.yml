@@ -169,10 +169,29 @@ jobs:
           $name = $env:SETUP_NAME
           $wf = "$repo/.github/workflows/release.yml"
 
+          # 从 CHANGELOG.md 抓取与 VERSION 同号的段落，拼进 Release 说明
+          $clBlock = ""
+          if (Test-Path "CHANGELOG.md") {
+            $clRaw = Get-Content "CHANGELOG.md" -Raw -Encoding utf8
+            $clPat = '(?ms)^##\s*\[?v?' + [regex]::Escape($env:QY_VER) + '\]?[^\n]*\n(.*?)(?=^##\s[^\n]*\n|\z)'
+            $clMatch = [regex]::Match($clRaw, $clPat)
+            if ($clMatch.Success) {
+              $clBlock = $clMatch.Groups[1].Value.Trim().Trim([char]0xFEFF).Trim()
+            }
+          }
+          if (-not $clBlock) {
+            $clBlock = "> 未在 ``CHANGELOG.md`` 中找到 v$($env:QY_VER) 的条目。"
+            Write-Host "::warning::CHANGELOG.md 缺少 v$($env:QY_VER) 段落，Release 说明不含改动清单"
+          }
+
           $lines = @(
             "## 轻译 v$($env:QY_VER) —— GitHub 自动构建与来源证明",
             "",
             "本安装包由 GitHub Actions 工作流 ``$wf`` 从标签 ``$tag`` 对应的公开源码自动构建，并已生成 **GitHub Artifact Attestation（构建来源证明）**。",
+            "",
+            "## 本次改动",
+            "",
+            $clBlock,
             "",
             "### 下载与安装",
             "- 下载下方 Assets 中的 ``$name``，双击按中文向导安装（默认安装到 ``%LocalAppData%\Programs\QingYi``，也可自选目录）。",
